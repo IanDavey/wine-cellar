@@ -68,3 +68,7 @@ Scripts source the repo `.env` if present. CLI `target` args override `PI_HOST`.
 | `./edit.sh [--live] [target]` | Open `sqlite3` on the remote DB (stops the API first unless `--live`) |
 
 CI (`.github/workflows/publish.yml`) builds and pushes multi-arch images to GHCR on pushes to `main`.
+
+## License
+
+[BSD 3-Clause](LICENSE).
