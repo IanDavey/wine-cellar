@@ -2,15 +2,23 @@
 
 set -euo pipefail
 
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+if [ -f "$SCRIPT_DIR/.env" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . "$SCRIPT_DIR/.env"
+    set +a
+fi
+
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
     echo "Usage: $0 <local-path> [target]" >&2
     echo "  local-path: file path, or existing directory (timestamped name)" >&2
-    echo "  target:     SSH host (default: looking-glass)" >&2
+    echo "  target:     SSH host (default: \$PI_HOST or looking-glass)" >&2
     exit 1
 fi
 
 LOCAL_PATH="$1"
-TARGET="${2:-looking-glass}"
+TARGET="${2:-${PI_HOST:-looking-glass}}"
 
 if [ -d "$LOCAL_PATH" ]; then
     LOCAL_PATH="${LOCAL_PATH%/}/wines-$(date +%Y%m%d-%H%M%S).db"

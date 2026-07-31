@@ -1,13 +1,13 @@
 # Wine Cellar
 
-Personal wine cellar manager with AI-powered label scanning and dinner pairing suggestions. Runs on a Raspberry Pi (`looking-glass`) as Docker containers, reachable on your Tailscale tailnet as `https://wine-cellar.<tailnet>.ts.net` (hostname `wine-cellar`).
+Personal wine cellar manager with AI-powered label scanning and dinner pairing suggestions. Runs on a Raspberry Pi as Docker containers, reachable on your Tailscale tailnet as `https://wine-cellar.<tailnet>.ts.net` (hostname `wine-cellar`).
 
 ## Architecture
 
 - **API**: FastAPI + SQLite — serves the REST API and the built React frontend as static files on port 8000
 - **Tailscale sidecar (`ts-wine`)**: Joins the Pi node to your tailnet and uses [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve) (`tailscale/serve.json`) to terminate HTTPS and proxy to the API. The API container shares the sidecar’s network namespace (`network_mode: service:ts-wine`), so nothing is published on the LAN beyond the sidecar’s WireGuard UDP port.
 
-The host Pi already runs `tailscaled` on UDP 41641; the sidecar uses UDP 41642 to avoid the conflict.
+The host Pi already runs `tailscaled` on UDP 41641; the sidecar uses a separate port (`TS_UDP_PORT`, default 41642) to avoid the conflict.
 
 ## Setup
 
@@ -20,6 +20,7 @@ The host Pi already runs `tailscaled` on UDP 41641; the sidecar uses UDP 41642 t
    ```bash
    cp .env.example .env
    # add ANTHROPIC_API_KEY and a Tailscale auth key (TS_AUTHKEY)
+   # optionally set PI_HOST, TS_UDP_PORT, WINE_DATA_DIR
    ```
    Create a reusable/ephemeral auth key at https://login.tailscale.com/admin/settings/keys.
 
@@ -30,11 +31,15 @@ The host Pi already runs `tailscaled` on UDP 41641; the sidecar uses UDP 41642 t
 
 4. Open the MagicDNS URL for the `wine-cellar` node from any device on the tailnet (e.g. `https://wine-cellar.<tailnet>.ts.net`).
 
-SQLite data lives on the Pi at `/wines` (mounted into the API container as `/data`).
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `PI_HOST` | `looking-glass` | SSH target for admin scripts |
+| `TS_UDP_PORT` | `41642` | Sidecar WireGuard UDP port |
+| `WINE_DATA_DIR` | `/wines` | Host path for SQLite (mounted at `/data` in the API) |
 
 ## Administration
 
-Scripts default to SSH host `looking-glass` and remote path `/var/www/wine-cellar`.
+Scripts source the repo `.env` if present. CLI `target` args override `PI_HOST`. Remote path is `/var/www/wine-cellar`.
 
 | Script | Purpose |
 |--------|---------|
