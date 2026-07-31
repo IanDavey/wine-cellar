@@ -1,0 +1,52 @@
+services:
+  ts-wine:
+    image: tailscale/tailscale:latest
+    hostname: wine-cellar
+    platform: linux/arm64
+    restart: unless-stopped
+    # Host Pi (looking-glass) almost always runs tailscaled on UDP 41641; this node must
+    # use a different WireGuard port and publish it so peers can reach through Docker NAT.
+    ports:
+      - "41642:41642/udp"
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/config/serve.json
+      - TS_USERSPACE=false
+      - TS_HOSTNAME=wine-cellar
+      - TS_TAILSCALED_EXTRA_ARGS=--port=41642
+    volumes:
+      - ts-wine-state:/var/lib/tailscale
+      - ./tailscale:/config
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    healthcheck:
+      test: ["CMD", "tailscale", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 120s
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    platform: linux/arm64
+    restart: unless-stopped
+    network_mode: service:ts-wine
+    depends_on:
+      ts-wine:
+        condition: service_healthy
+    volumes:
+      - /wines:/data:rw
+    env_file: .env
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  ts-wine-state:
