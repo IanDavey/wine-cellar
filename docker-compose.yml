@@ -1,11 +1,10 @@
 services:
   ts-wine:
     image: tailscale/tailscale:latest
-    hostname: wine-cellar
-    platform: linux/arm64
+    hostname: ${TS_HOSTNAME:-wine-cellar}
     restart: unless-stopped
-    # Host Pi almost always runs tailscaled on UDP 41641; this node must use a
-    # different WireGuard port and publish it so peers can reach through Docker NAT.
+    # If the host already runs tailscaled on UDP 41641, use a different port
+    # (default 41642) and publish it so peers can reach through Docker NAT.
     ports:
       - "${TS_UDP_PORT:-41642}:${TS_UDP_PORT:-41642}/udp"
     environment:
@@ -13,7 +12,7 @@ services:
       - TS_STATE_DIR=/var/lib/tailscale
       - TS_SERVE_CONFIG=/config/serve.json
       - TS_USERSPACE=false
-      - TS_HOSTNAME=wine-cellar
+      - TS_HOSTNAME=${TS_HOSTNAME:-wine-cellar}
       - TS_TAILSCALED_EXTRA_ARGS=--port=${TS_UDP_PORT:-41642}
     volumes:
       - ts-wine-state:/var/lib/tailscale
@@ -30,10 +29,10 @@ services:
       start_period: 120s
 
   api:
+    image: ${IMAGE:-ghcr.io/iandavey/wine-cellar:latest}
     build:
       context: .
       dockerfile: backend/Dockerfile
-    platform: linux/arm64
     restart: unless-stopped
     network_mode: service:ts-wine
     depends_on:

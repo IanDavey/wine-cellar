@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 if [ -f "$SCRIPT_DIR/.env" ]; then
@@ -11,6 +11,8 @@ if [ -f "$SCRIPT_DIR/.env" ]; then
 fi
 
 TARGET="${1:-${PI_HOST:-looking-glass}}"
+REMOTE_DIR="/var/www/wine-cellar"
 
-rsync -av --filter=':- .gitignore' --exclude='.git' "$SCRIPT_DIR/" $TARGET:/var/www/wine-cellar/
-ssh $TARGET -t 'cd /var/www/wine-cellar && sudo docker compose up --build -d'
+rsync -av --filter=':- .gitignore' --exclude='.git' "$SCRIPT_DIR/" "${TARGET}:${REMOTE_DIR}/"
+
+ssh "$TARGET" -t "cd '${REMOTE_DIR}' && sudo docker compose pull && sudo docker compose up -d"
