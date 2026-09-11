@@ -924,27 +924,12 @@ function WineCellar() {
                       </div>
                     )}
                 </div>
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 6,
-                    alignItems: "center",
-                  }}
-                >
-                  <Toggle
-                    on={!!wine.fancy}
-                    onChange={() => toggleFancy(wine.id)}
-                    theme={t}
-                    title="Fancy"
-                  />
-                  <Toggle
-                    on={!!wine.pinned}
-                    onChange={() => togglePinned(wine.id)}
-                    theme={t}
-                    title="Pin"
-                  />
-                </div>
+                <Toggle
+                  on={!!wine.fancy}
+                  onChange={() => toggleFancy(wine.id)}
+                  theme={t}
+                  title="Fancy"
+                />
                 <div
                   style={{ display: "flex", alignItems: "center", gap: 6 }}
                 >
@@ -975,23 +960,62 @@ function WineCellar() {
                     +
                   </button>
                 </div>
-                <button
-                  onClick={() => removeWine(wine.id)}
-                  title={
-                    wine.pinned ? "Unpin before deleting" : "Delete"
-                  }
+                <div
                   style={{
-                    background: "none",
-                    border: "none",
-                    color: t.muted,
-                    cursor: wine.pinned ? "default" : "pointer",
-                    fontSize: 15,
-                    padding: "0 2px",
-                    opacity: wine.pinned ? 0.35 : 1,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 2,
                   }}
                 >
-                  ✕
-                </button>
+                  <button
+                    onClick={() => togglePinned(wine.id)}
+                    title={wine.pinned ? "Unpin" : "Pin"}
+                    aria-label={wine.pinned ? "Unpin" : "Pin"}
+                    aria-pressed={!!wine.pinned}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: wine.pinned ? t.accent : t.muted,
+                      cursor: "pointer",
+                      padding: "0 2px",
+                      display: "flex",
+                      alignItems: "center",
+                      opacity: wine.pinned ? 1 : 0.55,
+                    }}
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill={wine.pinned ? "currentColor" : "none"}
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 17v5" />
+                      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+                    </svg>
+                  </button>
+                  <button
+                    onClick={() => removeWine(wine.id)}
+                    title={
+                      wine.pinned ? "Unpin before deleting" : "Delete"
+                    }
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: t.muted,
+                      cursor: wine.pinned ? "default" : "pointer",
+                      fontSize: 15,
+                      padding: "0 2px",
+                      opacity: wine.pinned ? 0.35 : 1,
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
             ))}
             {(wines.some((w) => w.fancy) || wines.some((w) => w.pinned)) && (
