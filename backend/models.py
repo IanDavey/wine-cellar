@@ -21,6 +21,7 @@ class Wine(Base):
     vintage = Column(Integer, nullable=True)
     quantity = Column(Integer, default=1)
     fancy = Column(Boolean, default=False)
+    pinned = Column(Boolean, default=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     enrichment_status = Column(String, default="pending", nullable=False)
     enrichment_summary = Column(Text, nullable=True)

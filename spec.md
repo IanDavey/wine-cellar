@@ -106,15 +106,16 @@ server {
 | `vintage` | Integer | Nullable |
 | `quantity` | Integer | Default 1 |
 | `fancy` | Boolean | Default false |
+| `pinned` | Boolean | Default false; keeps wine listed at quantity 0; blocks delete until unpinned |
 | `created_at` | DateTime | Auto |
 
 ### API Endpoints
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/wines` | List all wines (quantity > 0) |
+| `GET` | `/wines` | List wines with quantity > 0 or pinned, ordered by name |
 | `POST` | `/wines` | Add one or more wines (accepts array) |
-| `PATCH` | `/wines/{id}` | Update quantity, fancy flag, or any field |
-| `DELETE` | `/wines/{id}` | Remove a wine |
+| `PATCH` | `/wines/{id}` | Update quantity, fancy, pinned, or any field |
+| `DELETE` | `/wines/{id}` | Remove a wine (409 if pinned) |
 | `POST` | `/scan` | Accept base64 image, call Anthropic Vision API, return parsed wine list as plain text (pipe-delimited lines) |
 | `POST` | `/pairing` | Accept meal description + cellar snapshot, call Anthropic API, stream response |
 
@@ -137,7 +138,7 @@ Adapted from the existing artifact with the following changes:
 - No localStorage — source of truth is the backend
 
 ### Views
-1. **My Cellar** — list wines, adjust quantity with +/−, toggle fancy, delete
+1. **My Cellar** — list wines, adjust quantity with +/−, toggle fancy/pin, delete (delete ignored while pinned)
 2. **Add Wine** — photo scan (calls `/api/scan`, returns editable pipe-delimited text) or manual entry; fancy toggle applies to whole batch
 3. **Pairing** — meal text input, everyday toggle, calls `/api/pairing`, streams sommelier response
 

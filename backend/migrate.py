@@ -13,6 +13,10 @@ ENRICHMENT_COLUMNS = [
     ("enrichment_error", "TEXT"),
 ]
 
+EXTRA_COLUMNS = [
+    ("pinned", "INTEGER NOT NULL DEFAULT 0"),
+]
+
 
 def run_migrations(engine: Engine) -> None:
     inspector = inspect(engine)
@@ -21,7 +25,7 @@ def run_migrations(engine: Engine) -> None:
 
     existing = {col["name"] for col in inspector.get_columns("wines")}
     with engine.begin() as conn:
-        for name, col_type in ENRICHMENT_COLUMNS:
+        for name, col_type in ENRICHMENT_COLUMNS + EXTRA_COLUMNS:
             if name not in existing:
                 conn.execute(text(f"ALTER TABLE wines ADD COLUMN {name} {col_type}"))
                 logger.info("Added column wines.%s", name)

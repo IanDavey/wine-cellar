@@ -14,6 +14,7 @@ class WineBase(BaseModel):
     vintage: Optional[int] = None
     quantity: int = 1
     fancy: bool = False
+    pinned: bool = False
 
 
 class WineCreate(WineBase):
@@ -28,6 +29,7 @@ class WineUpdate(BaseModel):
     vintage: Optional[int] = None
     quantity: Optional[int] = None
     fancy: Optional[bool] = None
+    pinned: Optional[bool] = None
 
 
 class WineOut(WineBase):

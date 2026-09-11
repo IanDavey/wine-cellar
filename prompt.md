@@ -88,6 +88,7 @@ One table: `wines`
 - `vintage` INTEGER (nullable)
 - `quantity` INTEGER DEFAULT 1
 - `fancy` BOOLEAN DEFAULT false
+- `pinned` BOOLEAN DEFAULT false
 - `created_at` DATETIME DEFAULT now
 
 ### `schema.py` — Pydantic
@@ -100,10 +101,10 @@ One table: `wines`
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/wines` | Return all wines where quantity > 0, ordered by name |
+| `GET` | `/wines` | Return wines where quantity > 0 or pinned, ordered by name |
 | `POST` | `/wines` | Accept a single wine or an array; insert all; return list of created wines |
 | `PATCH` | `/wines/{id}` | Partial update any fields; return updated wine |
-| `DELETE` | `/wines/{id}` | Delete wine; return 204 |
+| `DELETE` | `/wines/{id}` | Delete wine; return 204 (409 if pinned) |
 | `POST` | `/scan` | Accept `{ image_base64: str, media_type: str }`; call Anthropic Vision API; return plain text: one pipe-delimited line per detected wine: `Name \| Producer \| Varietal \| Region \| Vintage` (use "NV" if vintage unknown) |
 | `POST` | `/pairing` | Accept `{ meal: str, everyday_only: bool }`; load cellar from DB; call Anthropic streaming API; return SSE stream |
 
@@ -129,7 +130,7 @@ Adapt the following React component. Key changes from the original:
 ### Existing component logic to preserve:
 - Dark/light theme toggle with the two color theme objects (`DARK`, `LIGHT`)
 - `Toggle` component (the sliding toggle switch)
-- **My Cellar view:** list wines, +/− quantity buttons (call `PATCH`), fancy toggle (call `PATCH`), delete button (call `DELETE`)
+- **My Cellar view:** list wines, +/− quantity (PATCH to 0 if pinned else DELETE at empty), fancy/pin toggles (PATCH), delete (no-op while pinned; DELETE otherwise)
 - **Add Wine view:**
   - Camera/file input that uploads to `/api/scan` and receives pipe-delimited text
   - Editable textarea showing the scan result (one wine per line, `Name | Producer | Varietal | Region | Vintage`)

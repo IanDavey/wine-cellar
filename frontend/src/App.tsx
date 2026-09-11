@@ -18,6 +18,7 @@ interface Wine {
   vintage: number | null;
   quantity: number;
   fancy: boolean;
+  pinned: boolean;
   created_at: string;
   enrichment_status: "pending" | "complete" | "failed";
   enrichment_summary?: string | null;
@@ -217,13 +218,16 @@ function Toggle({
   on,
   onChange,
   theme: t,
+  title,
 }: {
   on: boolean;
   onChange: (v: boolean) => void;
   theme: Theme;
+  title?: string;
 }) {
   return (
     <div
+      title={title}
       onClick={() => onChange(!on)}
       style={{
         width: 44,
@@ -334,8 +338,17 @@ function WineCellar() {
     const wine = wines.find((w) => w.id === id);
     if (!wine) return;
     const newQty = wine.quantity + delta;
+    if (newQty < 0 || (newQty === 0 && wine.quantity === 0)) return;
     if (newQty <= 0) {
-      await fetch(`/api/wines/${id}`, { method: "DELETE" });
+      if (wine.pinned) {
+        await fetch(`/api/wines/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ quantity: 0 }),
+        });
+      } else {
+        await fetch(`/api/wines/${id}`, { method: "DELETE" });
+      }
     } else {
       await fetch(`/api/wines/${id}`, {
         method: "PATCH",
@@ -357,7 +370,20 @@ function WineCellar() {
     fetchWines();
   };
 
+  const togglePinned = async (id: number) => {
+    const wine = wines.find((w) => w.id === id);
+    if (!wine) return;
+    await fetch(`/api/wines/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pinned: !wine.pinned }),
+    });
+    fetchWines();
+  };
+
   const removeWine = async (id: number) => {
+    const wine = wines.find((w) => w.id === id);
+    if (!wine || wine.pinned) return;
     await fetch(`/api/wines/${id}`, { method: "DELETE" });
     fetchWines();
   };
@@ -776,6 +802,20 @@ function WineCellar() {
                         Fancy
                       </span>
                     )}
+                    {wine.pinned && (
+                      <span
+                        style={{
+                          fontSize: 10,
+                          background: t.fancyOn,
+                          color: "#fff",
+                          borderRadius: 10,
+                          padding: "1px 7px",
+                          letterSpacing: 0.5,
+                        }}
+                      >
+                        Pinned
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: 12, color: t.subtext }}>
                     {[wine.varietal, wine.region].filter(Boolean).join(" · ")}
@@ -884,17 +924,38 @@ function WineCellar() {
                       </div>
                     )}
                 </div>
-                <Toggle
-                  on={!!wine.fancy}
-                  onChange={() => toggleFancy(wine.id)}
-                  theme={t}
-                />
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                    alignItems: "center",
+                  }}
+                >
+                  <Toggle
+                    on={!!wine.fancy}
+                    onChange={() => toggleFancy(wine.id)}
+                    theme={t}
+                    title="Fancy"
+                  />
+                  <Toggle
+                    on={!!wine.pinned}
+                    onChange={() => togglePinned(wine.id)}
+                    theme={t}
+                    title="Pin"
+                  />
+                </div>
                 <div
                   style={{ display: "flex", alignItems: "center", gap: 6 }}
                 >
                   <button
                     onClick={() => updateQty(wine.id, -1)}
-                    style={qBtnStyle}
+                    disabled={wine.quantity <= 0}
+                    style={{
+                      ...qBtnStyle,
+                      opacity: wine.quantity <= 0 ? 0.4 : 1,
+                      cursor: wine.quantity <= 0 ? "default" : "pointer",
+                    }}
                   >
                     -
                   </button>
@@ -916,20 +977,24 @@ function WineCellar() {
                 </div>
                 <button
                   onClick={() => removeWine(wine.id)}
+                  title={
+                    wine.pinned ? "Unpin before deleting" : "Delete"
+                  }
                   style={{
                     background: "none",
                     border: "none",
                     color: t.muted,
-                    cursor: "pointer",
+                    cursor: wine.pinned ? "default" : "pointer",
                     fontSize: 15,
                     padding: "0 2px",
+                    opacity: wine.pinned ? 0.35 : 1,
                   }}
                 >
                   ✕
                 </button>
               </div>
             ))}
-            {wines.some((w) => w.fancy) && (
+            {(wines.some((w) => w.fancy) || wines.some((w) => w.pinned)) && (
               <div
                 style={{
                   marginTop: 10,
@@ -938,8 +1003,18 @@ function WineCellar() {
                   textAlign: "center",
                 }}
               >
-                Toggle to mark bottles as fancy — they'll be excluded from
-                everyday pairing
+                {wines.some((w) => w.fancy) && (
+                  <div>
+                    Toggle to mark bottles as fancy — they'll be excluded from
+                    everyday pairing
+                  </div>
+                )}
+                {wines.some((w) => w.pinned) && (
+                  <div style={{ marginTop: wines.some((w) => w.fancy) ? 4 : 0 }}>
+                    Pin keeps a wine at 0 when empty and blocks delete until
+                    unpinned
+                  </div>
+                )}
               </div>
             )}
           </div>

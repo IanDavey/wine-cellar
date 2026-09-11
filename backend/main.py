@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from sqlalchemy import or_
 
 from enrichment import (
     identity_fields_changed,
@@ -62,7 +63,12 @@ def health():
 
 @api.get("/wines", response_model=list[WineOut])
 def list_wines(db: Session = Depends(get_db)):
-    return db.query(Wine).filter(Wine.quantity > 0).order_by(Wine.name).all()
+    return (
+        db.query(Wine)
+        .filter(or_(Wine.quantity > 0, Wine.pinned))
+        .order_by(Wine.name)
+        .all()
+    )
 
 
 @api.post("/wines", response_model=list[WineOut])
@@ -114,6 +120,10 @@ def delete_wine(wine_id: int, db: Session = Depends(get_db)):
     wine = db.query(Wine).filter(Wine.id == wine_id).first()
     if not wine:
         raise HTTPException(status_code=404, detail="Wine not found")
+    if wine.pinned:
+        raise HTTPException(
+            status_code=409, detail="Unpin the wine before deleting"
+        )
     db.delete(wine)
     db.commit()
 
