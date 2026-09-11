@@ -7,10 +7,10 @@ Build a personal wine cellar web app to run on a Raspberry Pi (ARM64) as Docker 
 ---
 
 ## Stack
-- **Frontend:** React 18 + Vite (TypeScript), built in a multi-stage Docker image, static output served by Nginx
-- **Backend:** FastAPI (Python 3.12) + SQLAlchemy + SQLite, running in its own container
-- **Reverse proxy:** Nginx, routing `wine.local` — serves frontend static files and proxies `/api/*` to the FastAPI container
-- **Orchestration:** Docker Compose with a `linux/arm64` platform target on all containers
+- **Frontend:** React 18 + Vite (TypeScript), built in stage 1 of `backend/Dockerfile` (`node:24-alpine`)
+- **Backend:** FastAPI (Python 3.13 on Alpine) + SQLAlchemy + SQLite; serves the API and the built frontend static files from one image
+- **Ingress:** Tailscale sidecar (`ts-wine`) with Tailscale Serve for HTTPS / MagicDNS; API uses `network_mode: service:ts-wine`
+- **Orchestration:** Docker Compose; published multi-arch images (`linux/amd64`, `linux/arm64`) to GHCR
 
 ---
 
@@ -20,16 +20,16 @@ Build a personal wine cellar web app to run on a Raspberry Pi (ARM64) as Docker 
 wine-cellar/
 ├── docker-compose.yml
 ├── .env.example
-├── nginx/
-│   └── wine.local.conf
+├── deploy.sh / backup.sh / edit.sh
+├── tailscale/
+│   └── serve.json
 ├── backend/
-│   ├── Dockerfile
+│   ├── Dockerfile             # multi-stage: node:24-alpine build → python:3.13-alpine runtime
 │   ├── requirements.txt
 │   ├── main.py
 │   ├── models.py
 │   └── schema.py
 └── frontend/
-    ├── Dockerfile             # multi-stage: node build → nginx static
     ├── package.json
     ├── vite.config.ts
     └── src/
@@ -40,39 +40,10 @@ wine-cellar/
 
 ## Docker Compose
 
-- Three services: `nginx`, `api`, `frontend` (frontend Dockerfile outputs static files copied into the nginx container via a multi-stage build, or a shared volume)
-- Named volume `wine-db` mounted into `api` at `/data` for SQLite persistence
-- All services on bridge network `wine-net`
-- `api` reads `ANTHROPIC_API_KEY` from `.env`
-- Nginx container exposes port 80
-
----
-
-## Nginx — `wine.local.conf`
-
-```nginx
-server {
-    listen 80;
-    server_name wine.local;
-
-    location /api/ {
-        proxy_pass http://api:8000/;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        # Required for SSE streaming:
-        proxy_buffering off;
-        proxy_cache off;
-        proxy_set_header Connection '';
-        proxy_http_version 1.1;
-        chunked_transfer_encoding on;
-    }
-
-    location / {
-        root /usr/share/nginx/html;
-        try_files $uri $uri/ /index.html;
-    }
-}
-```
+- Two services: `ts-wine` (Tailscale sidecar) and `api` (app image)
+- Host directory `${WINE_DATA_DIR:-/wines}` mounted into `api` at `/data` for SQLite persistence
+- `api` shares the sidecar network namespace; reads secrets from `.env` (`ANTHROPIC_API_KEY`, `TS_AUTHKEY`, …)
+- Image from GHCR by default (`IMAGE=ghcr.io/iandavey/wine-cellar:latest`), or build via compose `build:`
 
 ---
 
@@ -146,21 +117,17 @@ Adapt the following React component. Key changes from the original:
 
 ## Deployment Instructions (include as README.md)
 
-1. Clone repo onto Pi
-2. `cp .env.example .env` and add `ANTHROPIC_API_KEY`
-3. `docker compose up -d --build`
-4. Add to `/etc/dnsmasq.conf` or `/etc/dnsmasq.d/wine.conf`:
-   ```
-   address=/wine.local/127.0.0.1
-   ```
-   Then `sudo systemctl restart dnsmasq`
-5. Open `http://wine.local` from any device on the network
+1. Clone repo; `cp .env.example .env` and set `ANTHROPIC_API_KEY` + `TS_AUTHKEY`
+2. Ensure host data dir exists (default `/wines`) and Docker can use `/dev/net/tun`
+3. `docker compose pull && docker compose up -d` (or `--build` from source)
+4. Open the MagicDNS URL (e.g. `https://wine-cellar.<tailnet>.ts.net`)
 
 ---
 
 ## Notes
 - SQLite is sufficient; do not introduce Postgres
-- All containers should specify `platform: linux/arm64`
-- The frontend Dockerfile should use a multi-stage build: stage 1 uses `node:20-alpine` to run `vite build`, stage 2 copies the `dist/` output into `nginx:alpine` at `/usr/share/nginx/html`
-- Include a `.env.example` with `ANTHROPIC_API_KEY=` as a placeholder
-- Include a `healthcheck` on the `api` container using `GET /health` (add that endpoint — returns `{"status": "ok"}`)
+- Single multi-stage `backend/Dockerfile`: `node:24-alpine` builds the frontend; `python:3.13-alpine` runs the API and serves `dist/` as static files
+- After `pip install`, uninstall `setuptools` and `pip` so image scanners do not flag pip’s vendored SBOM
+- Include a `.env.example` with `ANTHROPIC_API_KEY=` and Tailscale vars as placeholders
+- Include a `healthcheck` on the `api` container using `GET /health` (returns `{"status": "ok"}`)
+- CI publishes multi-arch images to GHCR on pushes to `main`

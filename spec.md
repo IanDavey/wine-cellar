@@ -1,32 +1,30 @@
 # Wine Cellar App — Build Spec
 
 ## Overview
-A personal wine cellar manager running on a Raspberry Pi as a set of Docker containers, accessible at `http://wine.local` on the local network. Features include inventory management, AI-powered label scanning, and sommelier-style dinner pairing suggestions.
+A personal wine cellar manager running as Docker containers (typically on a Raspberry Pi or any Linux host), accessed over the Tailscale tailnet via MagicDNS HTTPS. Features include inventory management, AI-powered label scanning, and sommelier-style dinner pairing suggestions.
 
 ---
 
 ## Architecture
 
 ```
-[Browser] → http://wine.local
+[Browser] → https://wine-cellar.<tailnet>.ts.net
                ↓
-         [Nginx container]        ← reverse proxy
-         /                ↓
-    /api/*           static files
-         ↓
-  [FastAPI container]
-         ↓
-  [SQLite volume]
+         [Tailscale sidecar]     ← Serve / HTTPS / MagicDNS
+               ↓
+         [API container]         ← FastAPI + static React (same image)
+               ↓
+         [SQLite on host mount]
 ```
 
 ### Containers
 | Container | Image | Role |
 |---|---|---|
-| `nginx` | `nginx:alpine` | Reverse proxy, serves frontend static files |
-| `api` | Custom (Python 3.12-slim) | FastAPI backend |
-| `db` | *(volume, not a container)* | SQLite file on a named Docker volume |
+| `ts-wine` | `tailscale/tailscale:latest` | Tailscale sidecar; Serve config in `tailscale/serve.json` |
+| `api` | Custom multi-stage (`node:24-alpine` → `python:3.13-alpine`) | FastAPI backend + serves frontend static files |
+| `db` | *(host path, not a container)* | SQLite file under `${WINE_DATA_DIR:-/wines}` mounted at `/data` |
 
-No separate database container needed — SQLite lives on a mounted volume accessed directly by the API container.
+No separate database or Nginx container — the API image serves static assets, and Tailscale Serve terminates HTTPS.
 
 ---
 
@@ -35,60 +33,30 @@ No separate database container needed — SQLite lives on a mounted volume acces
 ```
 wine-cellar/
 ├── docker-compose.yml
-├── nginx/
-│   └── wine.local.conf        # Nginx server block
+├── .env.example
+├── deploy.sh / backup.sh / edit.sh
+├── tailscale/
+│   └── serve.json             # Tailscale Serve proxy to :8000
 ├── backend/
-│   ├── Dockerfile
+│   ├── Dockerfile             # multi-stage: frontend build + Python runtime
 │   ├── requirements.txt
 │   ├── main.py                # FastAPI app + routes
 │   ├── models.py              # SQLAlchemy models
 │   └── schema.py              # Pydantic schemas
 └── frontend/
-    ├── Dockerfile
     ├── package.json
     ├── vite.config.ts
     └── src/
-        └── App.tsx            # React app (adapted from existing JSX)
+        └── App.tsx            # React app
 ```
 
 ---
 
 ## Docker Compose
 
-- **`api`** — builds from `./backend`, mounts SQLite volume, exposes port 8000 internally, reads `ANTHROPIC_API_KEY` from `.env`
-- **`frontend`** — builds from `./frontend` (Vite build), outputs static files to a shared volume
-- **`nginx`** — mounts the shared static volume, proxies `/api/*` to the `api` container, serves frontend at `/`
-- All containers on a shared `wine-net` bridge network
-- SQLite data on a named volume `wine-db` for persistence across rebuilds
-- `.env` file (gitignored) holds secrets
-
----
-
-## Nginx — `wine.local`
-
-```nginx
-server {
-    listen 80;
-    server_name wine.local;
-
-    location /api/ {
-        proxy_pass http://api:8000/;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-
-    location / {
-        root /usr/share/nginx/html;
-        try_files $uri $uri/ /index.html;
-    }
-}
-```
-
-> **Local DNS note:** The Pi runs `dnsmasq` and the router points to it for DNS. Add the following to `/etc/dnsmasq.conf` (or a file in `/etc/dnsmasq.d/`):
-> ```
-> address=/wine.local/<Pi IP>
-> ```
-> Then restart dnsmasq: `sudo systemctl restart dnsmasq`. All devices on the network will resolve `wine.local` automatically — no per-device `/etc/hosts` edits needed.
+- **`ts-wine`** — Tailscale sidecar with Serve; publishes WireGuard UDP (`TS_UDP_PORT`, default `41642`)
+- **`api`** — builds from `backend/Dockerfile` (repo root context) or pulls `IMAGE` from GHCR; `network_mode: service:ts-wine`; mounts host data dir at `/data`; reads `.env`
+- `.env` (gitignored) holds `ANTHROPIC_API_KEY`, `TS_AUTHKEY`, and related config
 
 ---
 
@@ -147,31 +115,30 @@ Adapted from the existing artifact with the following changes:
 
 ---
 
-## Deployment on Raspberry Pi
+## Deployment
 
 ```bash
-# 1. Clone repo onto Pi
+# 1. Clone repo
 git clone ... && cd wine-cellar
 
-# 2. Create .env
-echo "ANTHROPIC_API_KEY=sk-..." > .env
+# 2. Create .env (ANTHROPIC_API_KEY + TS_AUTHKEY required)
+cp .env.example .env
 
-# 3. Build and start
-docker compose up -d --build
+# 3. Ensure data dir exists; pull/start (or --build from source)
+docker compose pull && docker compose up -d
 
-# 4. On each client machine (or router DNS):
-#    Add:  <Pi IP>  wine.local
+# 4. Open MagicDNS URL, e.g. https://wine-cellar.<tailnet>.ts.net
 ```
 
-### Pi-specific notes
-- Use `linux/arm64` or `linux/arm/v7` base images, or add `platform: linux/arm64` to compose
-- Vite frontend build happens inside Docker (multi-stage build) — no Node needed on the Pi itself
+### Host notes
+- Images are multi-arch (`linux/amd64`, `linux/arm64`) via GHCR / Buildx
+- Vite frontend build happens inside Docker (multi-stage) — no Node needed on the host
 - SQLite is sufficient for a single-user household app; no need for Postgres
+- Use `./backup.sh` / `./deploy.sh` / `./edit.sh` for maintainer ops
 
 ---
 
 ## Future Considerations
-- **HTTPS** — add a self-signed cert to Nginx, or use Caddy instead for automatic cert management
-- **Auth** — basic HTTP auth in Nginx is sufficient for household use
-- **Backup** — simple cron job to copy the SQLite volume to cloud storage
-- **Other apps** — when new services are added to the Pi, add them as new containers and new `server_name` blocks in Nginx (e.g. `photos.local`, `media.local`)
+- **Auth** — Tailscale already gates access to the tailnet; app-level auth only if exposing more widely
+- **Backup** — `backup.sh` online SQLite `.backup`; optional cron to off-host storage
+- **Other apps** — add as separate compose stacks / Tailscale nodes rather than sharing this image

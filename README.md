@@ -6,7 +6,7 @@ Published multi-arch images (`linux/amd64`, `linux/arm64`): `ghcr.io/iandavey/wi
 
 ## Architecture
 
-- **API**: FastAPI + SQLite — serves the REST API and the built React frontend as static files on port 8000
+- **API**: FastAPI (Python 3.13) + SQLite — serves the REST API and the built React frontend as static files on port 8000
 - **Tailscale sidecar (`ts-wine`)**: Joins your tailnet and uses [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve) (`tailscale/serve.json`) to terminate HTTPS and proxy to the API. The API shares the sidecar’s network namespace (`network_mode: service:ts-wine`), so nothing is published on the LAN beyond the sidecar’s WireGuard UDP port.
 
 If the host already runs `tailscaled` on UDP 41641, set `TS_UDP_PORT` to a free port (default `41642`).
