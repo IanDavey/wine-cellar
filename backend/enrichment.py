@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-import re
 from datetime import datetime, timezone
 
 import anthropic
@@ -14,6 +13,9 @@ logger = logging.getLogger(__name__)
 
 IDENTITY_FIELDS = ("name", "producer", "varietal", "region", "vintage")
 ENRICHMENT_MODEL = "claude-sonnet-4-6"
+# NOTE: structured-output answers used ~150-900 output tokens in testing; the
+# headroom guards against truncated JSON and only tokens used are billed.
+ENRICHMENT_MAX_TOKENS = 4000
 WEB_SEARCH_MAX_USES = 3
 
 client = anthropic.Anthropic()
@@ -33,6 +35,56 @@ PROFILE_JSON_SCHEMA = (
     '- "sources": array of {"title": string, "url": string} for sources used\n'
     '- "research_method": "web_search" | "llm_knowledge"'
 )
+
+LEVEL_SCHEMA = {"type": "string", "enum": ["low", "medium", "high"]}
+
+# NOTE: sent as output_config.format so the API guarantees schema-valid JSON.
+# Keep it in step with PROFILE_JSON_SCHEMA above, which still carries the
+# guidance the schema cannot express (3-5 items, "low" tannins for whites).
+PROFILE_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "style": {"type": "string"},
+        "body": {"type": "string", "enum": ["light", "medium", "full"]},
+        "acidity": LEVEL_SCHEMA,
+        "tannins": LEVEL_SCHEMA,
+        "sweetness": {"type": "string", "enum": ["dry", "off-dry", "sweet"]},
+        "primary_flavors": {"type": "array", "items": {"type": "string"}},
+        "food_pairings": {"type": "array", "items": {"type": "string"}},
+        "serving_notes": {"type": "string"},
+        "confidence": LEVEL_SCHEMA,
+        "sources": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "url": {"type": "string"},
+                },
+                "required": ["title", "url"],
+                "additionalProperties": False,
+            },
+        },
+        "research_method": {
+            "type": "string",
+            "enum": ["web_search", "llm_knowledge"],
+        },
+    },
+    "required": [
+        "style",
+        "body",
+        "acidity",
+        "tannins",
+        "sweetness",
+        "primary_flavors",
+        "food_pairings",
+        "serving_notes",
+        "confidence",
+        "sources",
+        "research_method",
+    ],
+    "additionalProperties": False,
+}
 
 
 def web_search_enabled() -> bool:
@@ -69,11 +121,30 @@ def parse_enrichment_sources(enrichment_profile: str | None) -> list[dict] | Non
 
 
 def _parse_profile_json(text: str) -> dict:
-    text = text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    return json.loads(text)
+    # NOTE: after web searches the model often writes up its findings (and
+    # sometimes a ```json fence) before the JSON, despite the prompt asking for
+    # JSON only, so parse the outermost {...} rather than the whole text.
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end < start:
+        raise ValueError(f"No JSON object in enrichment response: {text[:200]!r}")
+    try:
+        return json.loads(text[start : end + 1])
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"Invalid JSON in enrichment response ({error}): {text[:200]!r}"
+        ) from error
+
+
+def _parse_response_profile(response) -> dict:
+    if response.stop_reason == "max_tokens":
+        raise ValueError(
+            f"Enrichment response hit max_tokens ({ENRICHMENT_MAX_TOKENS})"
+        )
+    raw = _extract_text_from_response(response)
+    if not raw:
+        raise ValueError("Empty response from enrichment model")
+    return _parse_profile_json(raw)
 
 
 def _extract_text_from_response(response) -> str:
@@ -81,7 +152,10 @@ def _extract_text_from_response(response) -> str:
     for block in response.content:
         if block.type == "text":
             parts.append(block.text)
-    return "\n".join(parts).strip()
+
+    # NOTE: citations split one passage into several consecutive text blocks,
+    # so join them without a separator to rebuild the text the model wrote.
+    return "".join(parts).strip()
 
 
 def _extract_sources_from_response(response) -> list[dict]:
@@ -178,8 +252,11 @@ def _call_enrichment(wine_prompt: str, use_web_search: bool):
     )
     kwargs = {
         "model": ENRICHMENT_MODEL,
-        "max_tokens": 1200,
+        "max_tokens": ENRICHMENT_MAX_TOKENS,
         "messages": [{"role": "user", "content": user_content}],
+        "output_config": {
+            "format": {"type": "json_schema", "schema": PROFILE_OUTPUT_SCHEMA}
+        },
     }
     if use_web_search:
         kwargs["tools"] = [
@@ -213,10 +290,7 @@ def enrich_wine(wine_id: int, force: bool = False) -> None:
         wine_prompt = build_enrichment_prompt(wine)
         use_web_search = web_search_enabled()
         response = _call_enrichment(wine_prompt, use_web_search)
-        raw = _extract_text_from_response(response)
-        if not raw:
-            raise ValueError("Empty response from enrichment model")
-        profile = _parse_profile_json(raw)
+        profile = _parse_response_profile(response)
         if use_web_search:
             response_sources = _extract_sources_from_response(response)
             profile = _merge_sources(profile, response_sources)
