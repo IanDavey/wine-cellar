@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(./deploy.sh *)",
+      "Bash(bash ./deploy.sh *)",
+      "Bash(sh ./deploy.sh *)",
+      "Bash(./edit.sh *)",
+      "Bash(bash ./edit.sh *)",
+      "Bash(sh ./edit.sh *)",
+      "Read(./.env)",
+      "Edit(./.env)"
+    ],
+    "ask": [
+      "Bash(./backup.sh *)",
+      "Bash(bash ./backup.sh *)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(rsync *)"
+    ],
+    "allow": [
+      "Bash(env/bin/python -m unittest *)"
+    ]
+  }
+}
