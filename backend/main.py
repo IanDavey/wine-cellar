@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
+from claude_config import CLAUDE_MODEL, FALLBACK_OPTIONS
 from enrichment import (
     identity_fields_changed,
     schedule_enrichment,
@@ -25,6 +26,16 @@ run_migrations(engine)
 app = FastAPI()
 api = APIRouter(prefix="/api")
 client = anthropic.Anthropic()
+
+# NOTE: thinking counts toward max_tokens, so both limits leave room for it.
+# Both routes run at "low" effort, the migration guide's starting point for
+# extraction (scan) and chat (pairing).
+SCAN_MAX_TOKENS = 8000
+PAIRING_MAX_TOKENS = 16000
+PAIRING_REFUSAL_NOTICE = (
+    "\n\n_The sommelier couldn't answer this request. "
+    "Try rephrasing the meal description._"
+)
 
 
 def get_db():
@@ -165,9 +176,11 @@ class ScanRequest(BaseModel):
 
 @api.post("/scan")
 def scan_label(req: ScanRequest):
-    response = client.messages.create(
-        model="claude-sonnet-4-6",
-        max_tokens=500,
+    response = client.beta.messages.create(
+        model=CLAUDE_MODEL,
+        max_tokens=SCAN_MAX_TOKENS,
+        output_config={"effort": "low"},
+        **FALLBACK_OPTIONS,
         messages=[
             {
                 "role": "user",
@@ -197,6 +210,10 @@ def scan_label(req: ScanRequest):
             }
         ],
     )
+    if response.stop_reason == "refusal":
+        raise HTTPException(
+            status_code=422, detail="The model declined to read this image"
+        )
     text = next((b.text for b in response.content if b.type == "text"), "")
     return {"text": text.strip()}
 
@@ -221,9 +238,11 @@ def get_pairing(req: PairingRequest, db: Session = Depends(get_db)):
     meal_context = build_meal_context(req.meal)
 
     def generate():
-        with client.messages.stream(
-            model="claude-sonnet-4-6",
-            max_tokens=1000,
+        with client.beta.messages.stream(
+            model=CLAUDE_MODEL,
+            max_tokens=PAIRING_MAX_TOKENS,
+            output_config={"effort": "low"},
+            **FALLBACK_OPTIONS,
             system=(
                 "You are a sommelier. Given the user's wine cellar inventory and "
                 "their dinner plans, recommend the best 1–2 bottles to open. Be "
@@ -250,6 +269,8 @@ def get_pairing(req: PairingRequest, db: Session = Depends(get_db)):
         ) as stream:
             for text in stream.text_stream:
                 yield f"data: {json.dumps(text)}\n\n"
+            if stream.get_final_message().stop_reason == "refusal":
+                yield f"data: {json.dumps(PAIRING_REFUSAL_NOTICE)}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(generate(), media_type="text/event-stream")

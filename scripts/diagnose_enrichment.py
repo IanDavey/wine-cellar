@@ -45,7 +45,8 @@ for wine_id in wine_ids:
     response = enrichment._call_enrichment(wine_prompt, use_web_search=True)
 
     print(f"===== wine {wine_id}: {wine.name} =====")
-    print(f"stop_reason={response.stop_reason} usage={response.usage}")
+    print(f"model={response.model} stop_reason={response.stop_reason}")
+    print(f"usage={response.usage}")
     for index, block in enumerate(response.content):
         if block.type == "text":
             has_citations = bool(getattr(block, "citations", None))

@@ -108,17 +108,58 @@ class ParseProfileTest(unittest.TestCase):
             )
         self.assertIn("max_tokens", str(context.exception))
 
+    def test_refusal_raises_clear_error(self):
+        with self.assertRaises(ValueError) as context:
+            parse_response([], stop_reason="refusal")
+        self.assertIn("declined", str(context.exception))
+
+    def test_unfinished_pause_turn_raises_clear_error(self):
+        with self.assertRaises(ValueError) as context:
+            parse_response(make_search_blocks(), stop_reason="pause_turn")
+        self.assertIn("pause_turn", str(context.exception))
+
 
 class CallEnrichmentTest(unittest.TestCase):
     def setUp(self):
         self.calls = []
+        self.responses = []
         self.original_client = enrichment.client
         enrichment.client = SimpleNamespace(
-            messages=SimpleNamespace(create=lambda **kwargs: self.calls.append(kwargs))
+            beta=SimpleNamespace(messages=SimpleNamespace(create=self.create_message))
         )
 
     def tearDown(self):
         enrichment.client = self.original_client
+
+    def create_message(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.responses:
+            return self.responses.pop(0)
+        return SimpleNamespace(content=[make_text_block(PROFILE_JSON)], stop_reason="end_turn")
+
+    def test_uses_current_model_with_fallbacks_and_effort(self):
+        enrichment._call_enrichment("Name: Test", use_web_search=True)
+        request = self.calls[0]
+        self.assertEqual(request["model"], "claude-sonnet-5-5")
+        self.assertEqual(request["fallbacks"], "default")
+        self.assertIn("server-side-fallback-2026-07-01", request["betas"])
+        self.assertEqual(request["output_config"]["effort"], "high")
+        self.assertEqual(request["tools"][0]["type"], "web_search_20260209")
+
+    def test_pause_turn_is_resumed_and_content_combined(self):
+        first_blocks = make_search_blocks()
+        self.responses = [
+            SimpleNamespace(content=first_blocks, stop_reason="pause_turn"),
+            SimpleNamespace(content=[make_text_block(PROFILE_JSON)], stop_reason="end_turn"),
+        ]
+        response = enrichment._call_enrichment("Name: Test", use_web_search=True)
+        self.assertEqual(len(self.calls), 2)
+        resumed_messages = self.calls[1]["messages"]
+        self.assertEqual(resumed_messages[-1], {"role": "assistant", "content": first_blocks})
+        self.assertEqual(len(resumed_messages), 2)
+        self.assertEqual(response.stop_reason, "end_turn")
+        self.assertEqual(enrichment._parse_response_profile(response)["body"], "light")
+        self.assertEqual(len(response.content), len(first_blocks) + 1)
 
     def assert_profile_schema(self, request):
         output_format = request["output_config"]["format"]

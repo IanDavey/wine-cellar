@@ -7,16 +7,22 @@ import anthropic
 from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
+from claude_config import CLAUDE_MODEL, FALLBACK_OPTIONS
 from models import SessionLocal, Wine
 
 logger = logging.getLogger(__name__)
 
 IDENTITY_FIELDS = ("name", "producer", "varietal", "region", "vintage")
-ENRICHMENT_MODEL = "claude-sonnet-4-6"
-# NOTE: structured-output answers used ~150-900 output tokens in testing; the
-# headroom guards against truncated JSON and only tokens used are billed.
-ENRICHMENT_MAX_TOKENS = 4000
+# NOTE: thinking counts toward max_tokens; only tokens actually used are billed.
+ENRICHMENT_MAX_TOKENS = 16000
+# NOTE: measured on claude-sonnet-5-5 (Dec 2026): "medium" ran one search and
+# missed vintage details (~$0.03 per wine); "high" ran 2-3 searches and matched
+# the sources (~$0.11 per wine, vs ~$0.16 on claude-sonnet-4-6).
+ENRICHMENT_EFFORT = "high"
 WEB_SEARCH_MAX_USES = 3
+# NOTE: the server-side tool loop can stop with stop_reason "pause_turn";
+# re-sending the turn resumes it, up to this many times.
+MAX_PAUSE_CONTINUATIONS = 3
 
 client = anthropic.Anthropic()
 _in_flight: set[int] = set()
@@ -137,6 +143,14 @@ def _parse_profile_json(text: str) -> dict:
 
 
 def _parse_response_profile(response) -> dict:
+    if response.stop_reason == "refusal":
+        stop_details = getattr(response, "stop_details", None)
+        category = getattr(stop_details, "category", None)
+        raise ValueError(f"Enrichment request was declined (category: {category})")
+    if response.stop_reason == "pause_turn":
+        raise ValueError(
+            f"Enrichment still on pause_turn after {MAX_PAUSE_CONTINUATIONS} resumes"
+        )
     if response.stop_reason == "max_tokens":
         raise ValueError(
             f"Enrichment response hit max_tokens ({ENRICHMENT_MAX_TOKENS})"
@@ -250,23 +264,38 @@ def _call_enrichment(wine_prompt: str, use_web_search: bool):
         if use_web_search
         else _llm_only_prompt(wine_prompt)
     )
+    user_message = {"role": "user", "content": user_content}
     kwargs = {
-        "model": ENRICHMENT_MODEL,
+        "model": CLAUDE_MODEL,
         "max_tokens": ENRICHMENT_MAX_TOKENS,
-        "messages": [{"role": "user", "content": user_content}],
+        "messages": [user_message],
         "output_config": {
-            "format": {"type": "json_schema", "schema": PROFILE_OUTPUT_SCHEMA}
+            "effort": ENRICHMENT_EFFORT,
+            "format": {"type": "json_schema", "schema": PROFILE_OUTPUT_SCHEMA},
         },
+        **FALLBACK_OPTIONS,
     }
     if use_web_search:
         kwargs["tools"] = [
             {
-                "type": "web_search_20250305",
+                "type": "web_search_20260209",
                 "name": "web_search",
                 "max_uses": WEB_SEARCH_MAX_USES,
             }
         ]
-    return client.messages.create(**kwargs)
+    response = client.beta.messages.create(**kwargs)
+    content = list(response.content)
+
+    # NOTE: a resumed turn returns only the blocks produced after the pause, so
+    # the blocks are accumulated to keep every web_search_tool_result source.
+    for _ in range(MAX_PAUSE_CONTINUATIONS):
+        if response.stop_reason != "pause_turn":
+            break
+        kwargs["messages"] = [user_message, {"role": "assistant", "content": content}]
+        response = client.beta.messages.create(**kwargs)
+        content = content + list(response.content)
+    response.content = content
+    return response
 
 
 def enrich_wine(wine_id: int, force: bool = False) -> None:
