@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repo. Read the code over `spec.md` / `prompt.md`: those are the original build brief and predate enrichment, recipe parsing and migrations.
+Guidance for coding agents working in this repo.
 
 ## What this is
 
@@ -13,7 +13,7 @@ A single-user wine cellar app: FastAPI + SQLite backend that also serves a React
 | `backend/main.py` | FastAPI app, all `/api` routes, label scan (`/api/scan`) and streaming pairing (`/api/pairing`) |
 | `backend/claude_config.py` | The Claude model and refusal-fallback options shared by every Claude call |
 | `backend/enrichment.py` | "Research": per-wine profile via Claude + server-side web search, run as a FastAPI background task |
-| `backend/recipe.py` | Fetches and scrapes recipe URLs in pairing requests (SSRF-guarded: private ranges are blocked) |
+| `backend/recipe.py` | Fetches and scrapes recipe URLs in pairing requests (SSRF-guarded: only public IPs, every redirect hop is checked, and it connects to the IP it checked) |
 | `backend/models.py` | SQLAlchemy `Wine` model; DB path is hard-coded to `sqlite:////data/wines.db` |
 | `backend/migrate.py` | Hand-rolled migrations: add new columns to `ENRICHMENT_COLUMNS` / `EXTRA_COLUMNS` (no Alembic) |
 | `backend/schema.py` | Pydantic request/response models |
@@ -26,16 +26,16 @@ A single-user wine cellar app: FastAPI + SQLite backend that also serves a React
 
 ## Running tests
 
-The gitignored venv lives in `env/`. The tests only need three packages (add `httpx` for `scripts/smoke_claude_calls.py`):
+The gitignored venv lives in `env/`. The tests only need four packages. `httpx` must be installed separately because `anthropic` 2.x depends on `httpx2`, not `httpx`:
 
 ```bash
-python3 -m venv env && env/bin/pip install anthropic fastapi sqlalchemy
+python3 -m venv env && env/bin/pip install anthropic fastapi sqlalchemy httpx
 env/bin/python -m unittest discover tests
 ```
 
 The full `backend/requirements.txt` pins `pydantic==2.10.3`, which has no wheels for Python 3.14 and falls back to a Rust source build; install it as a whole only on 3.13 (the container's version).
 
-Tests stub `models` (it opens `/data/wines.db` at import) and set a dummy `ANTHROPIC_API_KEY`. There is no linter or CI test step; CI (`.github/workflows/publish.yml`) only builds and pushes the image on pushes to `main`.
+Tests stub `models` (it opens `/data/wines.db` at import) and the recipe page scrapers, and set a dummy `ANTHROPIC_API_KEY`. There is no linter or CI test step; CI (`.github/workflows/publish.yml`) only builds and pushes the image on pushes to `main`.
 
 ## Research (enrichment) notes
 

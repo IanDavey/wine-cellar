@@ -11,6 +11,8 @@ Published multi-arch images (`linux/amd64`, `linux/arm64`): `ghcr.io/iandavey/wi
 
 If the host already runs `tailscaled` on UDP 41641, set `TS_UDP_PORT` to a free port (default `41642`).
 
+**There is no app-level login.** Anyone who can reach the app can read and change the cellar and make Claude calls on your API key. Tailscale is the only access control, so keep the app on your tailnet: leave `AllowFunnel` set to `false` in `tailscale/serve.json`, and don't publish port 8000 or put the app behind a public reverse proxy.
+
 ## Quick start (pull prebuilt image)
 
 1. Clone the repo (needed for `docker-compose.yml` and `tailscale/serve.json`):

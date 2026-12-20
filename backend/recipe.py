@@ -3,7 +3,6 @@ import logging
 import re
 import socket
 from dataclasses import dataclass
-from urllib.parse import urlparse
 
 import httpx
 import trafilatura
@@ -14,20 +13,9 @@ logger = logging.getLogger(__name__)
 URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 MAX_BODY_BYTES = 1_000_000
 FETCH_TIMEOUT = 10.0
+MAX_REDIRECTS = 5
 MAX_PROMPT_CHARS = 3000
 USER_AGENT = "WineCellar/1.0 (personal recipe pairing)"
-
-BLOCKED_NETWORKS = [
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("169.254.0.0/16"),
-    ipaddress.ip_network("100.64.0.0/10"),
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("fe80::/10"),
-]
 
 
 @dataclass
@@ -44,25 +32,30 @@ def extract_urls(text: str) -> list[str]:
 
 
 def _is_blocked_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return any(addr in net for net in BLOCKED_NETWORKS)
+    # NOTE: is_global is False for private, loopback, link-local, CGNAT
+    # (Tailscale), unspecified (0.0.0.0, ::) and reserved ranges.
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    return not addr.is_global or addr.is_multicast
 
 
-def validate_url(url: str) -> str:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
+def _resolve_public_address(url: httpx.URL) -> str:
+    """Check the URL and return a public IP address its host resolves to."""
+    if url.scheme not in ("http", "https"):
         raise ValueError("Only http and https URLs are allowed")
-    if not parsed.hostname:
+    if not url.raw_host:
         raise ValueError("URL must include a hostname")
 
-    hostname = parsed.hostname.lower()
+    hostname = url.raw_host.decode("ascii")
     if hostname in ("localhost", "metadata.google.internal"):
         raise ValueError("Blocked hostname")
 
     try:
-        addr_infos = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+        addr_infos = socket.getaddrinfo(hostname, url.port or (443 if url.scheme == "https" else 80))
     except socket.gaierror as exc:
         raise ValueError(f"Could not resolve hostname: {hostname}") from exc
 
+    public_addresses = []
     for info in addr_infos:
         ip_str = info[4][0]
         try:
@@ -71,8 +64,46 @@ def validate_url(url: str) -> str:
             continue
         if _is_blocked_ip(addr):
             raise ValueError(f"Blocked address: {ip_str}")
+        public_addresses.append(ip_str)
 
-    return url
+    if not public_addresses:
+        raise ValueError(f"No usable address for hostname: {hostname}")
+    return public_addresses[0]
+
+
+def _get_pinned(url: httpx.URL) -> httpx.Response:
+    """GET one URL, connecting to the address that was checked.
+
+    Connecting by IP stops a second DNS answer (DNS rebinding) from pointing
+    the request somewhere else. The Host header and TLS keep the real
+    hostname, so virtual hosting and certificate checks work as usual.
+    """
+    address = _resolve_public_address(url)
+
+    # NOTE: one client per request, so a pooled TLS connection opened for one
+    # hostname is never reused for a different hostname on the same address.
+    with httpx.Client(
+        timeout=FETCH_TIMEOUT,
+        headers={"User-Agent": USER_AGENT},
+    ) as client:
+        return client.get(
+            url.copy_with(host=address),
+            headers={"Host": url.netloc.decode("ascii")},
+            extensions={"sni_hostname": url.raw_host.decode("ascii")},
+        )
+
+
+def _fetch_html(url: str) -> str:
+    """Fetch a page, checking every redirect hop before requesting it."""
+    current_url = httpx.URL(url)
+    for _ in range(MAX_REDIRECTS + 1):
+        response = _get_pinned(current_url)
+        if not response.has_redirect_location:
+            response.raise_for_status()
+            content = response.content[:MAX_BODY_BYTES]
+            return content.decode(response.encoding or "utf-8", errors="replace")
+        current_url = current_url.join(response.headers["Location"])
+    raise ValueError(f"More than {MAX_REDIRECTS} redirects")
 
 
 def _truncate(text: str, limit: int = MAX_PROMPT_CHARS) -> str:
@@ -114,27 +145,13 @@ def _extract_with_trafilatura(html: str, url: str) -> RecipeContext | None:
 
 
 def fetch_recipe(url: str) -> RecipeContext | None:
-    safe_url = validate_url(url)
-    with httpx.Client(
-        timeout=FETCH_TIMEOUT,
-        follow_redirects=True,
-        headers={"User-Agent": USER_AGENT},
-    ) as client:
-        response = client.get(safe_url)
-        response.raise_for_status()
-        validate_url(str(response.url))
+    html = _fetch_html(url)
 
-        content = response.content
-        if len(content) > MAX_BODY_BYTES:
-            content = content[:MAX_BODY_BYTES]
-
-        html = content.decode(response.encoding or "utf-8", errors="replace")
-
-    ctx = _extract_with_recipe_scrapers(html, safe_url)
+    ctx = _extract_with_recipe_scrapers(html, url)
     if ctx and (ctx.ingredients or ctx.instructions):
         return ctx
 
-    return _extract_with_trafilatura(html, safe_url)
+    return _extract_with_trafilatura(html, url)
 
 
 def format_recipe_for_pairing(ctx: RecipeContext) -> str:
